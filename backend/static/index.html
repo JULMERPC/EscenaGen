@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Recap Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>AI Recap Studio</h1>
+      <p class="muted">Videos verticales con escenas reales de tu material.</p>
+    </div>
+    <span id="health" class="badge">comprobando...</span>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>Nuevo proyecto</h2>
+      <form id="project-form" class="grid">
+        <label>Nombre<input name="name" required placeholder="Mi recap" /></label>
+        <label>Obra<input name="work_title" required placeholder="Titulo de la pelicula" /></label>
+        <label>Duracion
+          <select name="duration_target">
+            <option value="30">30 s</option>
+            <option value="45">45 s</option>
+            <option value="60">60 s</option>
+            <option value="90">90 s</option>
+          </select>
+        </label>
+        <label>Estilo
+          <select name="style">
+            <option value="cinematic">Cinematico</option>
+            <option value="horror">Terror</option>
+            <option value="action">Accion</option>
+            <option value="mystery">Misterio</option>
+            <option value="drama">Drama</option>
+            <option value="romance">Romance</option>
+            <option value="recommendation">Recomendacion</option>
+          </select>
+        </label>
+        <label>Spoilers
+          <select name="spoiler_level">
+            <option value="none">Ninguno</option>
+            <option value="light">Leve</option>
+            <option value="medium">Medio</option>
+          </select>
+        </label>
+        <label>Voz<input name="voice" value="ef_dora" /></label>
+        <label class="wide">Sinopsis<textarea name="synopsis" rows="3" placeholder="De que trata..."></textarea></label>
+        <button type="submit">Crear proyecto</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>Proyectos</h2>
+      <p id="ai-status" class="muted"></p>
+      <div id="projects" class="project-list"></div>
+    </section>
+
+    <section id="detail" class="panel hidden">
+      <div class="detail-head">
+        <div>
+          <h2 id="detail-title"></h2>
+          <p id="detail-meta" class="muted"></p>
+        </div>
+        <button id="refresh" class="ghost">Actualizar</button>
+      </div>
+
+      <div class="grid">
+        <label class="wide">Ruta del video original
+          <input id="media-path" placeholder="D:\peliculas\mi-pelicula.mp4" />
+        </label>
+        <button id="add-media">Importar video</button>
+        <label class="wide">O selecciona un archivo<input id="media-file" type="file" accept="video/*,.mkv,.avi" /></label>
+      </div>
+      <div id="media-list" class="media-list"></div>
+
+      <div class="actions">
+        <button id="generate-video" class="primary">Generar video completo</button>
+        <label>Encuadre<select id="framing"><option value="cover">Vertical centrado</option><option value="blur">Plano completo con fondo desenfocado</option></select></label>
+        <label class="inline"><input type="checkbox" id="reuse-script" /> Usar guion actual</label>
+        <label class="inline">Musica (opcional)<input id="music-path" placeholder="assets/music/tension.mp3" /></label>
+        <button id="render" class="ghost">Renderizar guion actual</button>
+      </div>
+
+      <div id="job" class="job hidden"><span class="spinner"></span><span id="job-text"></span></div>
+
+      <div class="two-col">
+        <div>
+          <h3>Guion</h3>
+          <details>
+            <summary>Escribir mi propio guion</summary>
+            <label>Una frase o segmento por línea
+              <textarea id="manual-script" rows="6" placeholder="Imagina despertar en una ciudad vacía...&#10;Cada noche, algo se acerca."></textarea>
+            </label>
+            <button id="create-script">Guardar como guion actual</button>
+          </details>
+          <div id="script-box" class="muted">Sin guion.</div>
+          <button id="save-script" class="ghost hidden">Guardar cambios</button>
+          <button id="match-scenes" class="ghost hidden">Asignar escenas</button>
+        </div>
+        <div>
+          <h3>Escenas</h3>
+          <div id="scenes" class="scene-grid"></div>
+        </div>
+      </div>
+
+      <h3>Videos generados</h3>
+      <div id="renders" class="render-list"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

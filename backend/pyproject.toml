@@ -1,0 +1,14 @@
+[project]
+name = "ai-recap-studio-backend"
+version = "0.1.0"
+description = "Local API for AI Recap Studio"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

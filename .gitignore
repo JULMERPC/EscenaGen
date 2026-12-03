@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv-qwen-tts/
+assets/voices/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Environment
+.env
+.env.local
+
+# Project data (never commit user media or generated output)
+projects/
+cache/
+.cache/
+output/
+models/
+logs/
+tools/
+*.log
+
+# Media
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.wav
+*.mp3
+*.srt
+*.ass
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
