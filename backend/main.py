@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api.routes import intelligence, media, pipeline, projects, render, scenes, script
+from .api.routes import intelligence, media, pipeline, projects, render, scenes, script, timeline, assistant
 from .core.config import settings
 from .core.db import init_db
 from .core.jobs import runner
@@ -49,6 +49,8 @@ app.include_router(intelligence.router)
 app.include_router(script.router)
 app.include_router(render.router)
 app.include_router(pipeline.router)
+app.include_router(timeline.router)
+app.include_router(assistant.router)
 
 
 def _ffmpeg_ok() -> bool:

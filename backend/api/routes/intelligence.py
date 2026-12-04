@@ -30,7 +30,7 @@ class VoiceSelection(BaseModel):
 
 
 def _voices():
-    return [{'id':'ef_dora', 'name':'Dora (Kokoro)', 'engine':'kokoro'}, *qwen_service.voices()]
+    return qwen_service.voices()
 
 
 @router.get('/voices')
@@ -154,9 +154,11 @@ async def synthesize_tts(project_id: str, payload: TtsRequest) -> dict:
         result = await run_in_threadpool(
             tts_service.synthesize,
             payload.text,
-            voice=payload.voice or project['voice'] or settings.kokoro_voice,
+            voice=payload.voice or project['voice'] or settings.tts_voice,
             speed=payload.speed,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - report model/runtime errors
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return result

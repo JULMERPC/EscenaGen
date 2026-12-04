@@ -6,10 +6,11 @@ from ...models.intelligence import ScriptDraft, SegmentMatch
 from ..visual_analysis import clip_encoder
 
 _TOKEN_RE = re.compile(r"[a-záéíóúñü0-9]+", re.IGNORECASE)
+_STOPWORDS = set('una uno unos unas los las del por para que como con sin sus esta este esto estos estas ese esa esos esas hay son ser fue eran las más muy pero porque donde cuando todo todos toda todas entre sobre hasta desde tiene tienen the and with for this that these those are was were from into have has'.split())
 
 
 def _tokens(text: str) -> set[str]:
-    return {token.lower() for token in _TOKEN_RE.findall(text or "") if len(token) > 2}
+    return {token.lower() for token in _TOKEN_RE.findall(text or "") if len(token) > 2 and token.lower() not in _STOPWORDS}
 
 
 def _overlap(a: set[str], b: set[str]) -> float:
@@ -40,6 +41,7 @@ def _text_candidates(
                 "transcript": scene.get("transcript", ""),
                 "thumbnail_path": scene.get("thumbnail_path"),
                 "score": round(score, 4),
+                "match_method": "text" if score > 0 else "fallback",
             }
         )
     candidates.sort(key=lambda item: item["score"], reverse=True)
@@ -48,7 +50,9 @@ def _text_candidates(
 
 def _search_candidates(project_id: str, segment, top_k: int) -> list[dict[str, Any]]:
     try:
-        return clip_encoder.search_scenes(project_id, segment.visual_query_en, top_k=top_k)
+        results = clip_encoder.search_scenes(project_id, segment.visual_query_en, top_k=top_k)
+        if results:
+            return [{**item, 'match_method': 'visual'} for item in results]
     except (ImportError, ModuleNotFoundError):
         pass
     except ValueError:
@@ -80,7 +84,7 @@ def match_script(
             segment.scene_ids = [scene["idx"]]
             used.add(selected_id)
             results.append(SegmentMatch(segment_id=segment.id, narration=segment.narration,
-                candidates=[{**scene, "scene_id": scene["id"], "score": 1.0}]))
+                candidates=[{**scene, "scene_id": scene["id"], "score": 1.0, 'match_method': 'manual'}]))
             continue
         candidates = _search_candidates(project_id, segment, top_k=max(top_k * 3, 15))
 
@@ -114,3 +118,11 @@ def match_script(
         )
 
     return results
+
+
+def match_metadata(matches):
+    return {str(match.segment_id):{
+        'method':match.candidates[0].match_method,
+        'score':match.candidates[0].score,
+        'candidates':[candidate.scene_id for candidate in match.candidates],
+    } for match in matches if match.candidates}

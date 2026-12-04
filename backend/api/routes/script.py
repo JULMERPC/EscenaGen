@@ -11,7 +11,7 @@ from ...models.intelligence import (
     SegmentMatch,
 )
 from ...models.schemas import JobOut
-from ...services.clip_matching.matcher import match_script
+from ...services.clip_matching.matcher import match_script, match_metadata
 from ...services.script_generation.script_service import run_generate_script
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["script"])
@@ -56,6 +56,13 @@ def update_script(project_id: str, draft: ScriptDraft) -> dict:
     if script is None:
         return repo.save_script(project_id, "manual", payload)
     payload["meta"] = script["payload"].get("meta", {})
+    # Keep displayed assignments only while their narration and visual query
+    # still match the saved version. Manual choices remain separate.
+    old_segments={s['id']:s for s in script['payload'].get('segments',[])}
+    unchanged=[str(s['id']) for s in payload['segments'] if s['id'] in old_segments and
+               all(s.get(k)==old_segments[s['id']].get(k) for k in ('narration','visual_query_en'))]
+    payload['matches']={key:value for key,value in script['payload'].get('matches',{}).items() if key in unchanged}
+    payload['match_details']={key:value for key,value in script['payload'].get('match_details',{}).items() if key in unchanged}
     repo.update_script(script["id"], payload)
     script["payload"] = payload
     return script
@@ -82,6 +89,8 @@ def match(project_id: str, payload: MatchRequest | None = None) -> list[SegmentM
 
     payload_out = draft.model_dump()
     payload_out["meta"] = script["payload"].get("meta", {})
+    payload_out['matches']={str(result.segment_id):result.candidates[0].scene_id for result in results if result.candidates}
+    payload_out['match_details']=match_metadata(results)
     repo.update_script(script["id"], payload_out)
     return results
 
@@ -107,6 +116,8 @@ def set_segment_scene(project_id: str, segment_id: int, payload: ManualSceneRequ
     payload_out["meta"] = script["payload"].get("meta", {})
     payload_out["selections"] = script["payload"].get("selections", {})
     payload_out["selections"][str(segment_id)] = scene["id"]
+    payload_out['matches']=script['payload'].get('matches',{})
+    payload_out['match_details']=script['payload'].get('match_details',{})
     repo.update_script(script["id"], payload_out)
     script["payload"] = payload_out
     return script

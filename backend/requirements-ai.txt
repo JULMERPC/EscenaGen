@@ -1,4 +1,1 @@
 open-clip-torch==4.2.2
-kokoro==0.9.4
-misaki[es]
-espeakng-loader

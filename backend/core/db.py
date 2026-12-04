@@ -5,6 +5,34 @@ from typing import Iterator
 from .config import settings
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS edit_proposals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    base_revision INTEGER NOT NULL,
+    applied_revision INTEGER,
+    status TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    brief TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    before_payload TEXT NOT NULL,
+    after_payload TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS timelines (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS timeline_assets (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    duration REAL NOT NULL,
+    UNIQUE(project_id, path)
+);
 CREATE TABLE IF NOT EXISTS projects (
     id              TEXT PRIMARY KEY,
     name            TEXT NOT NULL,
@@ -13,7 +41,7 @@ CREATE TABLE IF NOT EXISTS projects (
     duration_target INTEGER NOT NULL DEFAULT 30,
     style           TEXT NOT NULL DEFAULT 'cinematic',
     spoiler_level   TEXT NOT NULL DEFAULT 'none',
-    voice           TEXT NOT NULL DEFAULT 'ef_dora',
+    voice           TEXT NOT NULL DEFAULT 'qwen:mi_voz',
     status          TEXT NOT NULL DEFAULT 'created',
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
@@ -123,3 +151,5 @@ def init_db() -> None:
         conn.executescript(SCHEMA)
         if "result" not in {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}:
             conn.execute("ALTER TABLE jobs ADD COLUMN result TEXT")
+        # Upgrade legacy projects without changing generated audio or renders.
+        conn.execute("UPDATE projects SET voice=? WHERE voice='ef_dora' OR voice LIKE 'kokoro:%'",(settings.tts_voice,))

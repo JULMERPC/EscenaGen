@@ -57,7 +57,7 @@ def test_project_media_and_scenes_flow(clip):
                 "duration_target": 30,
                 "style": "cinematic",
                 "spoiler_level": "none",
-                "voice": "ef_dora",
+                "voice": "qwen:mi_voz",
             },
         )
         assert created.status_code == 201, created.text

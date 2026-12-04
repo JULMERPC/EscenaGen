@@ -24,7 +24,7 @@ projects/
 cache/
 .cache/
 output/
-models/
+/models/
 logs/
 tools/
 *.log

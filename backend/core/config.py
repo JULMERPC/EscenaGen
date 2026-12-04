@@ -22,6 +22,8 @@ class Settings(BaseSettings):
 
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b-instruct-q4_K_M"
+    assistant_model: str = "qwen3.5:4b-q4_K_M"
+    assistant_timeout: int = 600
 
     whisper_model: str = "small"
     whisper_device: str = "auto"
@@ -30,9 +32,8 @@ class Settings(BaseSettings):
     clip_model: str = "ViT-B-32"
     clip_pretrained: str = "laion2b_s34b_b79k"
 
-    kokoro_voice: str = "ef_dora"
-    kokoro_speed: float = 1.0
-    tts_engine: str = "auto"
+    tts_voice: str = "qwen:mi_voz"
+    tts_speed: float = 1.0
     qwen_tts_url: str = "http://127.0.0.1:7861"
     qwen_tts_timeout: int = 1800
 

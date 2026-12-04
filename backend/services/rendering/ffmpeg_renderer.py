@@ -61,6 +61,8 @@ def _render_segment(
 ) -> None:
     source_duration = max(0.1, clip.end - clip.start)
     duration = clip.duration or source_duration
+    from ..video_framing import content_rect, crop_filter
+    border_crop = crop_filter(content_rect(clip.path))
     cmd = [
         settings.ffmpeg_bin,
         "-hide_banner",
@@ -75,7 +77,7 @@ def _render_segment(
         clip.path,
         "-an",
         "-vf",
-        _segment_filter(width, height, fps, clip.mode)
+        border_crop + _segment_filter(width, height, fps, clip.mode)
         + f",tpad=stop_mode=clone:stop_duration={max(0, duration-source_duration):.6f}",
         "-t",
         f"{duration:.6f}",
@@ -119,6 +121,7 @@ def _build_audio(
     *,
     narration: str | None,
     music: str | None,
+    normalize_narration: bool = True,
 ) -> None:
     if narration and music:
         filter_complex = (
@@ -172,7 +175,7 @@ def _build_audio(
             "-map",
             "1:a",
             "-af",
-            "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "loudnorm=I=-16:TP=-1.5:LRA=11" if normalize_narration else "anull",
             "-c:v",
             "copy",
             "-c:a",
@@ -287,6 +290,7 @@ def render_vertical(
     height: int | None = None,
     fps: int | None = None,
     codec: str | None = None,
+    normalize_narration: bool = True,
 ) -> dict[str, Any]:
     if not clips:
         raise RenderError("No clips to render")
@@ -318,7 +322,7 @@ def render_vertical(
         _concat(segments, silent_video, workdir)
 
         with_audio = workdir / "with_audio.mp4"
-        _build_audio(silent_video, with_audio, narration=narration, music=music)
+        _build_audio(silent_video, with_audio, narration=narration, music=music, normalize_narration=normalize_narration)
         has_audio = bool(narration or music)
 
         if subtitles:

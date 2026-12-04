@@ -140,17 +140,21 @@ def test_generate_video_orchestration(source_clip, tmp_path, monkeypatch):
 
     def fake_tts(text, *, voice=None, speed=None):
         counter["n"] += 1
-        path = _fake_wav(tmp_path / f"tts_{counter['n']}.wav", 0.8)
-        return {"path": path, "duration": 0.8, "voice": "fake", "cached": False}
+        path = _fake_wav(tmp_path / f"tts_{counter['n']}.wav", 1.6)
+        return {"path": path, "duration": 1.6, "voice": "qwen:mi_voz", "cached": False}
 
     monkeypatch.setattr(pipeline, "run_generate_script", fake_script)
     monkeypatch.setattr(pipeline.clip_encoder, "embed_project_scenes", lambda *a, **k: None)
     monkeypatch.setattr(pipeline.clip_encoder, "search_scenes", fake_search)
     monkeypatch.setattr(pipeline.tts_service, "synthesize", fake_tts)
+    words='Todo comenzo en silencio Nada volvio a ser igual'.split()
+    monkeypatch.setattr(pipeline,'transcribe_media',lambda *a,**k:{'segments':[{'words':[
+        {'word':word,'start':i*1.6/len(words),'end':(i+1)*1.6/len(words)} for i,word in enumerate(words)]}]})
 
     result = pipeline.generate_video(project_id)
 
     assert result["width"] == 1080 and result["height"] == 1920
+    assert counter['n']==1 and result['alignment']=='word_alignment'
     assert 1.2 <= result["duration"] <= 2.6
     assert repo.get_project(project_id)["status"] == "rendered"
     renders = repo.list_renders(project_id)

@@ -13,6 +13,8 @@ if (-not (Test-Path $Python)) {
 Write-Host "== Running backend tests =="
 Push-Location $Root
 try {
+    Write-Host "== Checking service process ownership =="
+    & (Join-Path $PSScriptRoot 'test-service-processes.ps1')
     & $Python -m pytest backend/tests -q
     if ($LASTEXITCODE -ne 0) { throw "pytest failed" }
 

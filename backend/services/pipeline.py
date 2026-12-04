@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from ..core import repo
 from ..core.config import settings
-from .clip_matching.matcher import match_script
+from .clip_matching.matcher import match_script, match_metadata
 from .rendering.ffmpeg_renderer import Clip, render_vertical
 from .script_generation.script_service import run_generate_script
 from .subtitles.generator import write_ass, write_srt, narration_chunks
@@ -147,6 +147,7 @@ def generate_video(
             str(match.segment_id): match.candidates[0].scene_id
             for match in matches if match.candidates
         }
+        updated_payload['match_details'] = match_metadata(matches)
         repo.update_script(script["id"], updated_payload)
 
         progress("Generando narración", 0.65)
@@ -158,7 +159,7 @@ def generate_video(
         segment_lengths = None
         alignment_method = None
         selected_voice = voice or project['voice']
-        if narration_path or selected_voice.startswith('qwen:') or settings.tts_engine == 'qwen3':
+        if narration_path or selected_voice.startswith('qwen:'):
             import soundfile as sf
             if narration_path:
                 source = Path(narration_path)
@@ -225,6 +226,12 @@ def generate_video(
         )
         render = repo.save_render(project_id, result["path"])
         repo.set_project_status(project_id, "rendered")
+        # An editor failure must never hide a successfully exported video.
+        try:
+            from .timeline_service import seed_generated
+            seed_generated(project_id, clips, narration_path, subtitle_lines, music)
+        except Exception:
+            logger.exception('No se pudo preparar la línea de tiempo del video generado')
         progress("Video terminado", 1.0)
         return {**result, "id": render["id"], "script_id": script["id"],
                 'voice': selected_voice, 'narration_imported': imported_narration, 'alignment': alignment_method}

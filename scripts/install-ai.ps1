@@ -32,14 +32,13 @@ try {
     Write-Log "installing torchvision (cpu index)"
     & uv pip install --python $Python torchvision --index-url https://download.pytorch.org/whl/cpu 2>&1 | Tee-Object -FilePath $Log -Append
 
-    Write-Log "installing open-clip-torch and kokoro"
-    & uv pip install --python $Python open-clip-torch kokoro "misaki[es]" espeakng-loader 2>&1 | Tee-Object -FilePath $Log -Append
+    Write-Log "installing open-clip-torch"
+    & uv pip install --python $Python -r (Join-Path $Root 'backend\requirements-ai.txt') 2>&1 | Tee-Object -FilePath $Log -Append
     if ($LASTEXITCODE -ne 0) { throw "AI packages install failed" }
 
     Write-Log "verifying imports"
     & $Python -c "import torch, torchvision; print('torch', torch.__version__)" 2>&1 | Tee-Object -FilePath $Log -Append
     & $Python -c "import open_clip; print('open_clip ok')" 2>&1 | Tee-Object -FilePath $Log -Append
-    & $Python -c "import kokoro; print('kokoro ok')" 2>&1 | Tee-Object -FilePath $Log -Append
 
     Set-Content -Path $Done -Value "ok"
     Write-Log "complete"

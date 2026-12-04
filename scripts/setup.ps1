@@ -69,7 +69,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "torchvision install failed" }
         }
 
-        Write-Step "Installing AI requirements (CLIP, Kokoro)"
+        Write-Step "Installing AI requirements (CLIP)"
         & uv pip install --python $Python -r $ai
         if ($LASTEXITCODE -ne 0) { throw "AI requirements install failed" }
     }
