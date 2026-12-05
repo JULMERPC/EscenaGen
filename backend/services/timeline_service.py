@@ -1,5 +1,6 @@
 """Project-owned media registry, revisioned edits and deterministic FFmpeg exports."""
 import json
+import logging
 import subprocess
 import uuid
 from pathlib import Path
@@ -19,7 +20,7 @@ class RevisionConflict(ValueError):
 
 def audio_info(path):
     proc = subprocess.run([settings.ffprobe_bin, '-v', 'error', '-show_entries',
-                           'format=duration:stream=codec_type', '-of', 'json', str(path)],
+                           'format=duration:stream=codec_type,channels', '-of', 'json', str(path)],
                           check=True, capture_output=True, text=True, timeout=30)
     info = json.loads(proc.stdout)
     if not any(s['codec_type'] == 'audio' for s in info.get('streams', [])):
@@ -27,7 +28,8 @@ def audio_info(path):
     duration = float(info['format']['duration'])
     if not 0 < duration <= 86400:
         raise ValueError('La duración del audio no es válida')
-    return {'duration': duration}
+    audio=next(s for s in info['streams'] if s['codec_type']=='audio')
+    return {'duration': duration,'channels':audio.get('channels',1)}
 
 
 def register_asset(project_id, path, name, kind='video', duration=None):
@@ -65,7 +67,7 @@ def asset(project_id, asset_id):
 def get_timeline(project_id):
     with db() as conn:
         row = conn.execute('SELECT revision,payload FROM timelines WHERE project_id=?', (project_id,)).fetchone()
-    return {'revision': row['revision'], 'timeline': json.loads(row['payload'])} if row else {'revision': 0, 'timeline': Timeline().model_dump()}
+    return {'revision': row['revision'], 'timeline': Timeline.model_validate_json(row['payload']).model_dump()} if row else {'revision': 0, 'timeline': Timeline().model_dump()}
 
 
 def validate(project_id, timeline):
@@ -134,6 +136,8 @@ def seed_generated(project_id, clips, narration_path, captions, music=None):
 
 
 def _mix_audio(project_id, timeline, output, duration):
+    from .audio_mix import speech_ranges,duck_expression
+    envelope=duck_expression(speech_ranges(timeline,duration,lambda aid:asset(project_id,aid)['duration']),timeline.duck_level) if timeline.duck_music else None
     tracks = [(name, track) for name, track in [('narration', timeline.narration), ('music', timeline.music)] if track and not track.muted]
     tracks.extend(('effect', track) for track in timeline.effects if not track.muted)
     from ..models.timeline import AudioTrack
@@ -144,8 +148,9 @@ def _mix_audio(project_id, timeline, output, duration):
             tracks.append(('source', AudioTrack(asset_id=clip.asset_id, source_start=clip.start,
                                                offset=cursor, volume=clip.source_volume, fade_out=0, duration=clip.end-clip.start)))
         cursor += clip.end-clip.start
-    cmd = [settings.ffmpeg_bin, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono']
+    cmd = [settings.ffmpeg_bin, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
     filters, names = [], ['[0:a]']
+    channels={}
     for index, (name, track) in enumerate(tracks, 1):
         source = asset(project_id, track.asset_id)
         if name == 'music': cmd += ['-stream_loop', '-1']
@@ -157,21 +162,30 @@ def _mix_audio(project_id, timeline, output, duration):
             filters.append(f'[{index}:a]anullsink')
             continue
         fade_in, fade_out = min(track.fade_in, available), min(track.fade_out, available)
-        chain = f'[{index}:a]atrim=duration={available},asetpts=PTS-STARTPTS,volume={track.volume}'
+        if source['path'] not in channels:
+            channels[source['path']]=audio_info(source['path'])['channels']
+        # Center mono voices/effects at their selected gain while retaining
+        # independent left/right content from stereo trailers and music.
+        layout='pan=stereo|c0=c0|c1=c0' if channels[source['path']]==1 else 'aformat=channel_layouts=stereo'
+        chain = f'[{index}:a]atrim=duration={available},asetpts=PTS-STARTPTS,{layout},volume={track.volume}'
         if fade_in > 0:
             chain += f',afade=t=in:d={fade_in}'
         if fade_out > 0:
             chain += f',afade=t=out:st={available-fade_out}:d={fade_out}'
-        filters.append(chain + f',adelay={round(track.offset*1000)}:all=1[a{index}]')
+        chain+=f',adelay={round(track.offset*1000)}:all=1'
+        if name=='music' and envelope:chain+=f",volume='{envelope}':eval=frame"
+        filters.append(chain+f'[a{index}]')
         names.append(f'[a{index}]')
     filters.append(''.join(names)+f'amix=inputs={len(names)}:duration=first:normalize=0,atrim=duration={duration},alimiter=limit=0.95:level=0:latency=1[out]')
-    cmd += ['-filter_complex', ';'.join(filters), '-map', '[out]', '-t', str(duration), '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', str(output)]
+    cmd += ['-filter_complex', ';'.join(filters), '-map', '[out]', '-t', str(duration), '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', str(output)]
     subprocess.run(cmd, check=True, capture_output=True, timeout=600)
 
 
-def export_timeline(project_id, snapshot, progress=None):
+def export_timeline(project_id, snapshot, progress=None, record_generation=True):
     timeline = Timeline.model_validate(snapshot['timeline'])
     duration = validate(project_id, timeline)
+    from .output_format import dimensions
+    width,height=dimensions(timeline.output_format)
     if not timeline.clips:
         raise ValueError('Añade al menos un plano a la línea de tiempo')
     token = uuid.uuid4().hex[:8]
@@ -187,17 +201,23 @@ def export_timeline(project_id, snapshot, progress=None):
     if timeline.captions and timeline.caption_style.enabled:
         style = timeline.caption_style
         ass = write_ass([c.model_dump() for c in timeline.captions], folder/'captions.ass',
-                        font_size=style.font_size, margin_v=style.margin_v, highlight_words=style.highlight)
+                        font_size=round(style.font_size*height/1920), margin_v=round(style.margin_v*height/1920), highlight_words=style.highlight,width=width,height=height)
     cuts, cursor, frames = [], 0.0, 0
     for c in timeline.clips:
         cursor += c.end-c.start
         boundary = round(cursor*frame_rate)
         cuts.append(Clip(asset(project_id,c.asset_id)['path'], c.start, c.end, mode=c.framing,
-                         duration=(boundary-frames)/frame_rate))
+                         duration=(boundary-frames)/frame_rate,**{key:getattr(c,key) for key in ('scale','position_x','position_y','crop_top','crop_bottom','crop_left','crop_right')}))
         frames = boundary
     progress and progress('Renderizando el montaje editado', .3)
-    result = render_vertical(cuts, settings.path('output')/f'{project_id}_timeline_{token}.mp4', narration=str(mixed), subtitles=str(ass) if ass else None, normalize_narration=False)
+    result = render_vertical(cuts, settings.path('output')/f'{project_id}_timeline_{token}.mp4', narration=str(mixed), subtitles=str(ass) if ass else None, normalize_narration=False,width=width,height=height)
     render = repo.save_render(project_id, result['path'])
     repo.set_project_status(project_id, 'rendered')
     (folder/'timeline.json').write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding='utf8')
+    if record_generation:
+        try:
+            from .generation_montage import store
+            store(project_id,render['id'],timeline)
+        except Exception:
+            logging.getLogger(__name__).exception('El video se exportó, pero no se pudo conservar su copia editable')
     return {**result, 'id': render['id'], 'timeline_revision': snapshot['revision']}

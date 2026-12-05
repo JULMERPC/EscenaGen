@@ -4,13 +4,15 @@ import uuid
 from pathlib import Path
 
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Query, Response
 from fastapi.responses import FileResponse
 
 from ...core import repo
 from ...core.config import settings
 from ...core.jobs import runner
-from ...models.timeline import SaveTimeline, Timeline
+from ...models.timeline import SaveTimeline, Timeline, DraftTimeline, LoadGeneration
+from ...services import generation_montage as generations
+from ...services import timeline_recovery as recovery
 from ...services import timeline_service as service
 from ...services.media_probe import probe_media
 
@@ -45,6 +47,74 @@ def save(project_id: str, payload: SaveTimeline):
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.get('/drafts')
+def drafts(project_id: str):
+    require_project(project_id)
+    return recovery.drafts(project_id)
+
+
+@router.get('/generations')
+def list_generations(project_id: str):
+    require_project(project_id)
+    return generations.list_generations(project_id)
+
+
+@router.post('/balance-voice')
+def balance_voice(project_id: str,payload: Timeline):
+    require_project(project_id)
+    from ...services.audio_levels import balance_voice
+    try:return balance_voice(project_id,payload)
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
+@router.post('/generations/{render_id}/load')
+def load_generation(project_id: str,render_id: str,payload: LoadGeneration):
+    require_project(project_id)
+    try:
+        return generations.prepare(project_id,render_id,payload.revision,payload.script_id,payload.script)
+    except service.RevisionConflict as exc:raise HTTPException(409,str(exc)) from exc
+    except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
+@router.put('/drafts/{client_id}')
+def save_draft(project_id: str, client_id: str, payload: DraftTimeline):
+    require_project(project_id)
+    try:
+        return recovery.save_draft(project_id,client_id,payload)
+    except service.RevisionConflict as exc:
+        raise HTTPException(409,str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+
+
+@router.delete('/drafts/{client_id}',status_code=204)
+def discard_draft(project_id: str, client_id: str, sequence: int = Query(ge=1)):
+    require_project(project_id)
+    try:
+        recovery.discard_draft(project_id,client_id,sequence)
+    except service.RevisionConflict as exc:
+        raise HTTPException(409,str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.get('/history')
+def history(project_id: str):
+    require_project(project_id)
+    return recovery.history(project_id)
+
+
+@router.get('/history/{revision}')
+def history_version(project_id: str, revision: int):
+    require_project(project_id)
+    item=recovery.version(project_id,revision)
+    if item is None:
+        raise HTTPException(404,'No existe esa versión en este proyecto')
+    return item
 
 
 @router.post('/export', status_code=202)

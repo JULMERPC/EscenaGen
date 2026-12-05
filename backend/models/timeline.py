@@ -14,6 +14,13 @@ class TimelineClip(StrictModel):
     end: float = Field(gt=0)
     framing: Literal['cover', 'blur'] = 'blur'
     source_volume: float = Field(default=0, ge=0, le=2)
+    scale: float = Field(default=1, ge=.5, le=4)
+    position_x: float = Field(default=0, ge=-100, le=100)
+    position_y: float = Field(default=0, ge=-100, le=100)
+    crop_top: float = Field(default=0, ge=0, le=45)
+    crop_bottom: float = Field(default=0, ge=0, le=45)
+    crop_left: float = Field(default=0, ge=0, le=45)
+    crop_right: float = Field(default=0, ge=0, le=45)
 
     @model_validator(mode='after')
     def valid_range(self):
@@ -59,6 +66,9 @@ class CaptionStyle(StrictModel):
 
 class Timeline(StrictModel):
     version: Literal[1] = 1
+    output_format: Literal['vertical','horizontal'] = 'vertical'
+    duck_music: bool = False
+    duck_level: float = Field(default=.3,ge=0,le=1)
     clips: list[TimelineClip] = Field(default_factory=list, max_length=300)
     narration: AudioTrack | None = None
     music: AudioTrack | None = None
@@ -70,3 +80,13 @@ class Timeline(StrictModel):
 class SaveTimeline(StrictModel):
     revision: int = Field(ge=0)
     timeline: Timeline
+
+
+class DraftTimeline(SaveTimeline):
+    sequence: int = Field(ge=1)
+
+
+class LoadGeneration(StrictModel):
+    revision: int = Field(ge=0)
+    script_id: str | None = None
+    script: dict | None = None

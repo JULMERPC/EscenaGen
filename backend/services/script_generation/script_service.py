@@ -9,6 +9,7 @@ from ...core import repo
 from ...core.config import settings
 from ...models.intelligence import ScriptDraft, ScriptSegment
 from . import ollama_client
+from .curiosity import validate_curiosity_narration, generation_plan
 
 logger = logging.getLogger("ai-recap.script")
 
@@ -70,6 +71,12 @@ def _transcript_excerpt(project_id: str, limit_chars: int = 3500) -> str:
 
 
 def build_prompt(project: dict[str, Any]) -> str:
+    if project.get('video_mode','narrated')!='narrated':
+        from .objective_prompts import objective_prompt
+        if project.get('video_mode')=='curiosities':
+            return objective_prompt(project,_scene_catalog(project['id'],limit=12,include_dialogue=False),
+                                    '(no se utiliza como fuente narrativa; desarrolla la pregunta y los hechos del usuario)')
+        return objective_prompt(project,_scene_catalog(project['id']),_transcript_excerpt(project['id']))
     style = STYLE_HINTS.get(project["style"], project["style"])
     duration = project["duration_target"]
     spoiler = project["spoiler_level"]
@@ -145,6 +152,12 @@ def validate_generated_script(draft: ScriptDraft, project: dict[str, Any]) -> No
     total = sum(s.target_duration for s in draft.segments)
     if not duration * 0.8 <= total <= duration * 1.2:
         raise ValueError(f"La duración planificada debe aproximarse a {duration} segundos")
+    if project.get('video_mode')=='original':
+        if any(not s.narration.strip() or len(s.narration)>500 for s in draft.segments):
+            raise ValueError('Cada segmento necesita una nota de montaje de hasta 500 caracteres')
+        return
+    if project.get('video_mode')=='curiosities':
+        validate_curiosity_narration(draft,project)
     words = sum(len(s.narration.split()) for s in draft.segments)
     if not duration * 2.4 <= words <= duration * 3.8:
         raise ValueError(f"Se recibieron {words} palabras; escribe aproximadamente {duration * 3} palabras en narration")
@@ -158,7 +171,7 @@ def validate_generated_script(draft: ScriptDraft, project: dict[str, Any]) -> No
     if any(count > 2 for count in repeated_phrases.values()):
         raise ValueError("El guion contiene repeticiones de la misma frase; cada segmento debe avanzar la narración")
     text = " ".join([draft.title, draft.hook, draft.cta, *draft.hashtags, *(s.narration for s in draft.segments)]).casefold()
-    synopsis = (project.get("synopsis") or "").casefold()
+    synopsis = ((project.get("synopsis") or "")+' '+(project.get('facts_and_sources') or '')).casefold()
     for platform in ("netflix", "prime video", "disney", "crunchyroll", "hbo"):
         if platform in text and platform not in synopsis:
             raise ValueError("No inventes una plataforma de distribución")
@@ -189,11 +202,18 @@ def generate_script(
     *,
     model: str | None = None,
     temperature: float = 0.35,
+    progress=None,
 ) -> dict[str, Any]:
     project = repo.get_project(project_id)
     if project is None:
         raise ValueError("Project not found")
-    if not (project.get("synopsis") or "").strip() and _transcript_excerpt(project_id) == "(sin transcripción disponible)":
+    mode=project.get('video_mode','narrated')
+    model=model or (settings.curiosity_model if mode=='curiosities' else settings.ollama_model)
+    if mode=='curiosities' and not project.get('facts_and_sources','').strip():
+        raise ValueError('Añade hechos, fuentes y la pregunta en Guion y voz antes de generar curiosidades.')
+    if mode=='original' and not repo.list_scenes(project_id):
+        raise ValueError('Detecta las escenas en Materiales antes de generar el guion de audio original.')
+    if mode=='narrated' and not (project.get("synopsis") or "").strip() and _transcript_excerpt(project_id) == "(sin transcripción disponible)":
         raise ValueError("Añade una sinopsis: no se detectaron diálogos con un idioma suficientemente claro para escribir sin inventar.")
 
     if not ollama_client.is_available():
@@ -207,23 +227,40 @@ def generate_script(
     schema["properties"]["title"] = {"type": "string", "const": project["work_title"]}
     schema["additionalProperties"] = False
     count = math.ceil(project["duration_target"] / 6)
-    schema["properties"]["segments"].update(minItems=count, maxItems=count)
+    question,low,high=generation_plan(project) if mode=='curiosities' else ('',0,0)
+    generated_count=count-1 if question else count
+    schema["properties"]["segments"].update(minItems=generated_count, maxItems=generated_count)
     segment_properties = schema["$defs"]["ScriptSegment"]["properties"]
     segment_properties = {key: value for key, value in segment_properties.items() if key in {"id", "narration", "visual_query_en", "target_duration"}}
     schema["$defs"]["ScriptSegment"]["properties"] = segment_properties
     schema["$defs"]["ScriptSegment"]["additionalProperties"] = False
     segment_properties["target_duration"] = {"type": "number", "const": project["duration_target"] / count}
-    segment_properties["narration"] = {"type": "string", "pattern": r'^[^ "\n\r\t\\]+( [^ "\n\r\t\\]+){15,19}$'}
+    if mode in ('original','curiosities'):
+        segment_properties['narration']={'type':'string','minLength':5,'maxLength':600 if mode=='curiosities' else 500}
+        if question:
+            segment_properties['id']={'type':'integer','enum':list(range(2,count+1))}
+            word=r"[A-Za-zÀ-ÖØ-öø-ÿ0-9¿?¡!.,:;()«»'’–—%/\-]+"
+            segment_properties['narration']={'type':'string','pattern':rf'^{word}( {word}){{{low-1},{high-1}}}$'}
+            schema['properties']['hook']={'type':'string','const':question}
+    else:
+        segment_properties['narration']={"type": "string", "pattern": r'^[^ "\n\r\t\\]+( [^ "\n\r\t\\]+){15,19}$'}
     segment_properties["visual_query_en"].update(minLength=8, maxLength=120)
     schema["$defs"]["ScriptSegment"]["required"] = ["id", "narration", "visual_query_en", "target_duration"]
     feedback = ""
     for attempt in range(3):
+        if progress:
+            progress(f"Escribiendo {'la explicación de curiosidades' if mode=='curiosities' else 'el guion'} · intento {attempt+1} de 3",.1+attempt*.25)
         raw = ollama_client.generate_json(
-            prompt + feedback, model=model, system=SYSTEM_PROMPT,
+            prompt + feedback, model=model, system=SYSTEM_PROMPT if mode=='narrated' else 'Eres un guionista y editor audiovisual. Sigue el objetivo indicado, escribe español claro y usa exclusivamente las fuentes aportadas. Devuelve el contrato JSON solicitado.',
             temperature=temperature if attempt == 0 else 0.2, schema=schema,
         )
         try:
             draft = ScriptDraft.model_validate(_extract_json(raw))
+            if question:
+                draft.segments.insert(0,ScriptSegment(id=1,narration=question,
+                    visual_query_en=draft.segments[0].visual_query_en if draft.segments else '',
+                    target_duration=project['duration_target']/count))
+                draft.hook=question
             validate_generated_script(draft, project)
             break
         except ValueError as exc:
@@ -234,7 +271,8 @@ def generate_script(
             logger.warning("Rejected script attempt %d: %s", attempt + 1, exc)
             feedback += f"\nCORRECCIÓN OBLIGATORIA: {exc}. Reescribe el guion completo en español claro."
 
-    ensure_branded_closing(draft, project)
+    if mode=='narrated':
+        ensure_branded_closing(draft, project)
     total = sum(segment.target_duration for segment in draft.segments)
     payload = draft.model_dump()
     payload["meta"] = {
@@ -243,9 +281,11 @@ def generate_script(
         "style": project["style"],
         "spoiler_level": project["spoiler_level"],
         "model": model or settings.ollama_model,
+        'video_mode':mode,
     }
     saved = repo.save_script(project_id, model or settings.ollama_model, payload)
     repo.set_project_status(project_id, "script_ready")
+    if progress:progress('Guion comprobado y guardado',1)
     return saved
 
 
@@ -254,9 +294,10 @@ def run_generate_script(
     *,
     model: str | None = None,
     temperature: float = 0.35,
+    progress=None,
 ) -> dict[str, Any]:
     try:
-        return generate_script(project_id, model=model, temperature=temperature)
+        return generate_script(project_id, model=model, temperature=temperature,progress=progress)
     except Exception:
         repo.set_project_status(project_id, "error")
         raise

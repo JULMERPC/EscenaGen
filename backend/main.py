@@ -85,7 +85,8 @@ def readiness() -> dict:
     except (httpx.HTTPError, ValueError, KeyError):
         pass
     return {"ollama": available, "script_model": settings.ollama_model,
-            "script_model_ready": settings.ollama_model in models}
+            "script_model_ready": settings.ollama_model in models,
+            'curiosity_model':settings.curiosity_model,'curiosity_model_ready':settings.curiosity_model in models}
 
 
 FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend" / "dist"

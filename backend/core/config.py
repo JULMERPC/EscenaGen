@@ -22,6 +22,7 @@ class Settings(BaseSettings):
 
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b-instruct-q4_K_M"
+    curiosity_model: str = "qwen3.5:4b-q4_K_M"
     assistant_model: str = "qwen3.5:4b-q4_K_M"
     assistant_timeout: int = 600
 

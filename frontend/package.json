@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "scripts": {"dev": "vite --host 127.0.0.1", "build": "tsc --noEmit && vite build"},
+  "scripts": {"dev": "vite --host 127.0.0.1", "build": "tsc --noEmit && vite build", "test": "node --test tests/*.test.mjs"},
   "dependencies": {"react": "19.3.1", "react-dom": "19.3.1"},
   "devDependencies": {"@types/react": "latest", "@types/react-dom": "latest", "typescript": "latest", "vite": "latest"}
 }

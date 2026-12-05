@@ -13,6 +13,7 @@ from ...models.intelligence import (
 from ...models.schemas import JobOut
 from ...services.clip_matching.matcher import match_script, match_metadata
 from ...services.script_generation.script_service import run_generate_script
+from ...services.script_generation.curiosity import validate_curiosity_narration
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["script"])
 
@@ -26,7 +27,9 @@ def _require_project(project_id: str) -> dict:
 
 @router.post("/script/generate", response_model=JobOut, status_code=202)
 def generate(project_id: str, payload: ScriptGenerateRequest | None = None) -> dict:
-    _require_project(project_id)
+    project=_require_project(project_id)
+    if project.get('video_mode')=='curiosities' and not project.get('facts_and_sources','').strip():
+        raise HTTPException(422,'Añade hechos, fuentes y la pregunta antes de generar curiosidades.')
     options = payload or ScriptGenerateRequest()
     job_id = runner.submit(
         "script_generation",
@@ -50,12 +53,14 @@ def get_script(project_id: str) -> dict:
 
 @router.put("/script", response_model=ScriptOut)
 def update_script(project_id: str, draft: ScriptDraft) -> dict:
-    _require_project(project_id)
+    project=_require_project(project_id)
+    _validate_objective(draft,project)
     script = repo.get_latest_script(project_id)
     payload = draft.model_dump()
+    payload['meta']={'video_mode':project.get('video_mode','narrated')}
     if script is None:
         return repo.save_script(project_id, "manual", payload)
-    payload["meta"] = script["payload"].get("meta", {})
+    payload["meta"] = {**script["payload"].get("meta", {}),'video_mode':project.get('video_mode','narrated')}
     # Keep displayed assignments only while their narration and visual query
     # still match the saved version. Manual choices remain separate.
     old_segments={s['id']:s for s in script['payload'].get('segments',[])}
@@ -66,6 +71,20 @@ def update_script(project_id: str, draft: ScriptDraft) -> dict:
     repo.update_script(script["id"], payload)
     script["payload"] = payload
     return script
+
+
+def _validate_objective(draft: ScriptDraft, project: dict) -> None:
+    if project.get('video_mode')=='curiosities':
+        try:
+            validate_curiosity_narration(draft,project)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+
+@router.post('/script/validate')
+def validate_script(project_id: str, draft: ScriptDraft) -> dict:
+    _validate_objective(draft,_require_project(project_id))
+    return {'valid':True}
 
 
 @router.post("/script/match", response_model=list[SegmentMatch])

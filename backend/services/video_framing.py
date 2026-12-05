@@ -65,3 +65,13 @@ def content_rect(path):
 
 def crop_filter(rect):
     return f"crop={rect['width']}:{rect['height']}:{rect['x']}:{rect['y']}," if rect['cropped'] else ''
+
+
+def manual_bounds(rect, top=0, bottom=0, left=0, right=0):
+    """Percent crops follow automatic borders, aligned to chroma-safe pixels."""
+    result=dict(rect)
+    l=int(rect['width']*left/100/2)*2;r=int(rect['width']*right/100/2)*2
+    t=int(rect['height']*top/100/2)*2;b=int(rect['height']*bottom/100/2)*2
+    result.update(x=rect['x']+l,y=rect['y']+t,width=max(2,rect['width']-l-r),height=max(2,rect['height']-t-b),
+                  cropped=rect['cropped'] or bool(l+r+t+b))
+    return result

@@ -59,6 +59,8 @@ def run_render(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     repo.set_project_status(project_id, "rendering")
     try:
+        from ..output_format import dimensions
+        width,height=dimensions(project.get('output_format','vertical'))
         clips = resolve_clips(project_id, payload["clips"])
         narration = _resolve_path(payload.get("narration_path"))
         music = _resolve_path(payload.get("music_path"))
@@ -71,6 +73,7 @@ def run_render(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
                 write_ass(
                     lines,
                     render_dir / f"subs_{uuid.uuid4().hex[:8]}.ass",
+                    width=width,height=height,font_size=round(72*height/1920),margin_v=round(300*height/1920),
                 )
             )
 
@@ -82,6 +85,7 @@ def run_render(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
             music=music,
             subtitles=subtitle_path,
             codec=payload.get("codec") or settings.render_codec,
+            width=width,height=height,
         )
         render = repo.save_render(project_id, result["path"])
         repo.set_project_status(project_id, "rendered")

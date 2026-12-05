@@ -1,4 +1,5 @@
 import logging
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -100,7 +101,7 @@ def encode_text(query: str) -> np.ndarray:
         return features.detach().cpu().float().numpy()[0]
 
 
-def embed_project_scenes(project_id: str, media_id: str) -> dict[str, Any]:
+def embed_project_scenes(project_id: str, media_id: str,progress=None) -> dict[str, Any]:
     media = repo.get_media(media_id)
     if media is None or media["project_id"] != project_id:
         raise ValueError("Media not found for this project")
@@ -111,12 +112,29 @@ def embed_project_scenes(project_id: str, media_id: str) -> dict[str, Any]:
 
     repo.set_project_status(project_id, "embedding")
     try:
-        paths = [scene["thumbnail_path"] for scene in scenes]
+        from ..scene_detection.detector import extract_thumbnail
+        paths=[];groups=[]
+        samples=settings.path('cache','scene-samples',media['sha256'])
+        for index,scene in enumerate(scenes):
+            if progress:progress(f"Preparando tres muestras por escena · {index+1}/{len(scenes)}",.4*index/len(scenes))
+            frames=[]
+            for i,fraction in enumerate((.15,.5,.85)):
+                target=samples/f"{scene['idx']:04d}_{scene['start_time']:.3f}_{scene['end_time']:.3f}_{i}.jpg"
+                stamp=min(scene['end_time']-.001,scene['start_time']+scene['duration']*fraction)
+                if target.exists() or extract_thumbnail(media['path'],stamp,target):frames.append(str(target))
+            if not frames:frames=[scene['thumbnail_path']]
+            repo.set_scene_frames(scene['id'],frames)
+            groups.append((len(paths),len(frames)));paths.extend(frames)
+        if progress:progress(f'Analizando {len(paths)} imágenes con CLIP',.45)
         vectors = encode_images(paths)
         out_dir = settings.path("cache", "embeddings", media["sha256"])
-        for scene, vector in zip(scenes, vectors):
-            target = out_dir / f"{scene['idx']:04d}.npy"
-            np.save(target, vector)
+        for scene,(offset,count) in zip(scenes,groups):
+            target = out_dir / f"{scene['idx']:04d}_{scene['start_time']:.3f}_{scene['end_time']:.3f}_multi.npy"
+            temporary=target.with_suffix('.'+uuid.uuid4().hex+'.tmp')
+            try:
+                with temporary.open('wb') as handle:np.save(handle,vectors[offset:offset+count])
+                temporary.replace(target)
+            finally:temporary.unlink(missing_ok=True)
             repo.set_scene_embedding(scene["id"], str(target))
     except Exception:
         repo.set_project_status(project_id, "error")
@@ -124,6 +142,20 @@ def embed_project_scenes(project_id: str, media_id: str) -> dict[str, Any]:
 
     repo.set_project_status(project_id, "embedded")
     return {"media_id": media_id, "scenes_embedded": len(scenes)}
+
+
+def needs_index(scene):
+    try:
+        vector=np.load(scene.get('embedding_path') or '',allow_pickle=False)
+        return vector.ndim!=2 or not all(vector.shape) or not np.isfinite(vector).all()
+    except (OSError,ValueError):return True
+
+
+def frame_similarity(vector,query):
+    frames=np.atleast_2d(vector)
+    if frames.shape[1]!=len(query) or not np.isfinite(frames).all():raise ValueError('Invalid scene vectors')
+    scores=_normalize(frames)@query
+    return float(.7*scores.max()+.3*scores.mean())
 
 
 def search_scenes(
@@ -145,7 +177,8 @@ def search_scenes(
             vector = np.load(scene["embedding_path"]).astype(np.float32)
         except (OSError, ValueError):
             continue
-        similarity = float(np.dot(query_vector, vector) / (np.linalg.norm(vector) or 1.0))
+        try:similarity=frame_similarity(vector,query_vector)
+        except ValueError:continue
         scored.append(
             {
                 "scene_id": scene["id"],
@@ -157,6 +190,10 @@ def search_scenes(
                 "transcript": scene.get("transcript", ""),
                 "thumbnail_path": scene.get("thumbnail_path"),
                 "score": round(similarity, 4),
+                "frame_samples":len(np.atleast_2d(vector)),
+                'visual_description':scene.get('visual_description',''),
+                'description_query_en':scene.get('description_query_en',''),
+                'description_reviewed':bool(scene.get('description_reviewed')),
             }
         )
 

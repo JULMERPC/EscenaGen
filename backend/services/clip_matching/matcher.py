@@ -27,9 +27,13 @@ def _text_candidates(
     media_id: str | None = None,
 ) -> list[dict[str, Any]]:
     query_tokens = _tokens(query)
+    transcripts={m['id']:repo.get_transcript(m['id']) for m in repo.list_media(project_id)}
     candidates: list[dict[str, Any]] = []
     for scene in repo.list_scenes(project_id, media_id):
-        score = _overlap(query_tokens, _tokens(scene.get("transcript", "")))
+        transcript=transcripts.get(scene['media_id'])
+        score = _overlap(query_tokens, _tokens(scene.get("transcript", ""))) if transcript is None or (transcript.get('language_probability') or 0)>=.6 else 0
+        description_score=_overlap(query_tokens,_tokens(scene.get('visual_description',''))) if scene.get('description_reviewed') else 0
+        score=max(score,description_score)
         candidates.append(
             {
                 "scene_id": scene["id"],
@@ -42,6 +46,7 @@ def _text_candidates(
                 "thumbnail_path": scene.get("thumbnail_path"),
                 "score": round(score, 4),
                 "match_method": "text" if score > 0 else "fallback",
+                'visual_description':scene.get('visual_description',''),'description_query_en':scene.get('description_query_en',''),'description_reviewed':bool(scene.get('description_reviewed')),
             }
         )
     candidates.sort(key=lambda item: item["score"], reverse=True)
@@ -52,7 +57,13 @@ def _search_candidates(project_id: str, segment, top_k: int) -> list[dict[str, A
     try:
         results = clip_encoder.search_scenes(project_id, segment.visual_query_en, top_k=top_k)
         if results:
-            return [{**item, 'match_method': 'visual'} for item in results]
+            candidates=[{**item, 'match_method': 'visual'} for item in results]
+            seen={item['scene_id'] for item in candidates}
+            text=' '.join([segment.narration,*segment.keywords])
+            for item in _text_candidates(project_id,text,top_k=top_k):
+                if item['scene_id'] not in seen and item['description_reviewed'] and item['score']>0:
+                    candidates.append(item)
+            return candidates
     except (ImportError, ModuleNotFoundError):
         pass
     except ValueError:
@@ -72,6 +83,9 @@ def match_script(
     if not scenes:
         raise ValueError("No scenes indexed for this project")
     max_start = max(scene["start_time"] for scene in scenes) or 1.0
+    transcripts={m['id']:repo.get_transcript(m['id']) for m in repo.list_media(project_id)}
+    reliable={mid for mid,t in transcripts.items() if t and (t.get('language_probability') or 0)>=.6}
+    usable={mid for mid,t in transcripts.items() if t is None or (t.get('language_probability') or 0)>=.6}
     used: set[str] = set()
     results: list[SegmentMatch] = []
 
@@ -92,15 +106,22 @@ def match_script(
         adjusted: list[dict[str, Any]] = []
         for candidate in candidates:
             score = candidate["score"]
-            score += 0.25 * _overlap(narration_tokens, _tokens(candidate.get("transcript", "")))
+            text_score=_overlap(narration_tokens, _tokens(candidate.get("transcript", ""))) if candidate['media_id'] in usable else 0
+            visual=candidate.get('match_method')=='visual'
+            description_score=max(_overlap(narration_tokens,_tokens(candidate.get('visual_description',''))),_overlap(_tokens(segment.visual_query_en),_tokens(candidate.get('description_query_en','')))) if candidate.get('description_reviewed') else 0
+            score=score+.25*text_score+.25*description_score if visual else max(text_score,description_score)
             if candidate["scene_id"] in used:
                 score -= 0.35
             if spoiler_cutoff is not None and candidate["start_time"] > spoiler_cutoff * max_start:
                 score -= 0.4
-            if segment.scene_ids and candidate["idx"] in segment.scene_ids:
-                score += 0.2
             enriched = dict(candidate)
             enriched["score"] = round(score, 4)
+            enriched['visual_score']=candidate['score'] if visual else None
+            enriched['text_score']=text_score
+            enriched['description_score']=description_score
+            enriched['needs_review']=(candidate['score']<.28 and max(text_score if candidate['media_id'] in reliable else 0,description_score)<.15) if visual else max(text_score if candidate['media_id'] in reliable else 0,description_score)<.15
+            enriched['review_reason']=('Coincidencia débil o diálogo sin validación de idioma: revisa la escena antes de generar.' if enriched['needs_review'] else '')
+            if not visual:enriched['match_method']='description' if description_score>0 else 'text' if text_score>0 else 'fallback'
             adjusted.append(enriched)
 
         adjusted.sort(key=lambda item: item["score"], reverse=True)
@@ -125,4 +146,9 @@ def match_metadata(matches):
         'method':match.candidates[0].match_method,
         'score':match.candidates[0].score,
         'candidates':[candidate.scene_id for candidate in match.candidates],
+        'needs_review':match.candidates[0].needs_review,
+        'review_reason':match.candidates[0].review_reason,
+        'visual_score':match.candidates[0].visual_score,
+        'text_score':match.candidates[0].text_score,
+        'frame_samples':match.candidates[0].frame_samples,
     } for match in matches if match.candidates}

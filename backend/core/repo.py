@@ -37,6 +37,8 @@ def create_project(data: dict[str, Any]) -> dict[str, Any]:
             ),
         )
         row = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+        conn.execute('UPDATE projects SET video_mode=?,facts_and_sources=?,output_format=? WHERE id=?',(data.get('video_mode','narrated'),data.get('facts_and_sources',''),data.get('output_format','vertical'),project_id))
+        row = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
     return _row(row)
 
 
@@ -57,6 +59,12 @@ def set_project_status(project_id: str, status: str) -> None:
         conn.execute(
             "UPDATE projects SET status=?, updated_at=? WHERE id=?", (status, now(), project_id)
         )
+
+
+def set_project_objective(project_id,video_mode,facts_and_sources,output_format=None):
+    with db() as conn:
+        conn.execute('UPDATE projects SET video_mode=?,facts_and_sources=?,output_format=COALESCE(?,output_format),updated_at=? WHERE id=?',(video_mode,facts_and_sources,output_format,now(),project_id))
+    return get_project(project_id)
 
 
 def set_project_voice(project_id: str, voice: str) -> dict:
@@ -203,6 +211,11 @@ def update_scene_transcript(scene_id: str, text: str) -> None:
 def set_scene_embedding(scene_id: str, path: str) -> None:
     with db() as conn:
         conn.execute("UPDATE scenes SET embedding_path=? WHERE id=?", (path, scene_id))
+
+
+def set_scene_frames(scene_id: str,paths: list[str]) -> None:
+    with db() as conn:
+        conn.execute('UPDATE scenes SET frame_paths=? WHERE id=?',(json.dumps(paths),scene_id))
 
 
 def save_script(project_id: str, model: str, payload: dict[str, Any]) -> dict[str, Any]:

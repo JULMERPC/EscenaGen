@@ -16,6 +16,9 @@ class ProjectCreate(BaseModel):
     style: Style = "cinematic"
     spoiler_level: SpoilerLevel = "none"
     voice: str = Field(default_factory=lambda:settings.tts_voice)
+    video_mode: Literal['narrated','original','curiosities'] = 'narrated'
+    facts_and_sources: str = Field(default='',max_length=6000)
+    output_format: Literal['vertical','horizontal'] = 'vertical'
 
     @field_validator('voice')
     @classmethod
@@ -30,6 +33,12 @@ class ProjectOut(ProjectCreate):
     status: str
     created_at: str
     updated_at: str
+
+
+class ProjectObjective(BaseModel):
+    video_mode: Literal['narrated','original','curiosities']
+    facts_and_sources: str = Field(default='',max_length=6000)
+    output_format: Literal['vertical','horizontal'] | None = None
 
 
 class MediaOut(BaseModel):
@@ -63,6 +72,10 @@ class SceneOut(BaseModel):
     transcript: str = ""
     embedding_path: str | None = None
     created_at: str
+    visual_description: str = ''
+    description_query_en: str = ''
+    description_reviewed: bool = False
+    description_revision: int = 0
 
 
 class DetectScenesRequest(BaseModel):
@@ -81,3 +94,4 @@ class JobOut(BaseModel):
     result: object | None = None
     created_at: str
     updated_at: str
+    cancel_requested: bool = False

@@ -1,4 +1,5 @@
 import textwrap
+import re
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,9 @@ def group_words(
         candidate = " ".join([*(w["word"].strip() for w in current), word["word"].strip()])
         too_long = len(candidate) > max_chars and current
         too_slow = current and (float(word["end"]) - float(current[0]["start"])) > max_duration
-        if too_long or too_slow:
+        pause=current and float(word['start'])-float(current[-1]['end'])>.45
+        sentence=current and bool(re.search(r'[.!?…][»”"\')\]]*$',current[-1]['word'].strip()))
+        if too_long or too_slow or pause or sentence:
             flush()
         current.append(word)
     flush()
@@ -86,21 +89,17 @@ def write_srt(chunks: list[dict[str, Any]], path: Path, max_line_chars: int = 36
 
 def narration_chunks(text: str, start: float, duration: float, max_chars: int = 34) -> list[dict[str, Any]]:
     """Short captions with estimated timing within each measured voice segment."""
-    phrases = textwrap.wrap(text, width=max_chars, break_long_words=False, break_on_hyphens=False)
-    total = sum(len(phrase) for phrase in phrases)
-    chunks = []
-    cursor = start
-    for phrase in phrases:
-        end = cursor + duration * len(phrase) / total
-        chunks.append({"start": cursor, "end": end, "text": phrase})
-        cursor = end
-    return chunks
+    tokens=text.split();total=sum(len(t) for t in tokens);words=[];cursor=start
+    for token in tokens:
+        end=cursor+duration*len(token)/max(1,total)
+        words.append({'word':token,'start':cursor,'end':end});cursor=end
+    return group_words(words,max_chars=max_chars)
 
 
 ASS_HEADER = """[Script Info]
 ScriptType: v4.00+
-PlayResX: 1080
-PlayResY: 1920
+PlayResX: {width}
+PlayResY: {height}
 WrapStyle: 0
 ScaledBorderAndShadow: yes
 
@@ -133,6 +132,8 @@ def write_ass(
     margin_v: int = 300,
     highlight_words: bool = False,
     title: str | None = None,
+    width: int = 1080,
+    height: int = 1920,
 ) -> Path:
     lines = [
         ASS_HEADER.format(
@@ -141,10 +142,12 @@ def write_ass(
             outline=outline,
             shadow=shadow,
             margin_v=margin_v,
+            width=width,height=height,
         )
     ]
     if title and chunks:
-        lines[0] = lines[0].replace("[Events]", "Style: PromoTitle,Arial,82,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,2,8,70,70,240,1\n\n[Events]")
+        style=f"Style: PromoTitle,Arial,{max(1,round(82*height/1920))},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,2,8,70,70,{round(240*height/1920)},1\n\n[Events]"
+        lines[0] = lines[0].replace("[Events]",style)
         caption = _escape("\n".join(textwrap.wrap(title, width=24)))
         end = max(chunk["end"] for chunk in chunks)
         ranges = [(0, min(3, end))]

@@ -85,6 +85,8 @@ def test_export_preserves_picture_cuts_audio_offsets_and_full_duration(timeline_
     assert result['timeline_revision']==3 and result['duration']==pytest.approx(1,abs=.1)
     assert probe_media(result['path'])['audio_streams']==1
     assert any(r['id']==result['id'] for r in repo.list_renders(project))
+    from backend.services import generation_montage
+    assert generation_montage.prepare(project,result['id'],0)['timeline']==doc.model_dump()
 
 
 def test_seed_keeps_manual_edits_and_from_render_has_attached_audio(timeline_project):

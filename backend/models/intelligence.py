@@ -28,6 +28,12 @@ class SceneCandidate(BaseModel):
     thumbnail_path: str | None = None
     score: float
     match_method: str = 'visual'
+    visual_score: float | None = None
+    text_score: float = 0
+    needs_review: bool = False
+    review_reason: str = ''
+    frame_samples: int = 1
+    description_score: float = 0
 
 
 class ScriptGenerateRequest(BaseModel):

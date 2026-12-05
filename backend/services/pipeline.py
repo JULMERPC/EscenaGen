@@ -16,6 +16,7 @@ from .visual_analysis import clip_encoder
 from .scene_detection.detector import process_media_scenes
 from .transcription.whisper_service import associate_transcript_with_scenes
 from ..models.intelligence import ScriptDraft
+from .script_generation.curiosity import validate_curiosity_narration
 from .subtitles.alignment import align_narration
 from .transcription.whisper_service import transcribe_media
 from .media_probe import sha256_file
@@ -80,10 +81,10 @@ def _ensure_embeddings(project_id: str, progress: Progress) -> None:
     media_items = repo.list_media(project_id)
     for index, media in enumerate(media_items):
         scenes = repo.list_scenes(project_id, media["id"])
-        if scenes and any(not scene.get("embedding_path") for scene in scenes):
+        if scenes and any(clip_encoder.needs_index(scene) for scene in scenes):
             progress(f"Analizando imágenes de {media['filename']}", 0.45 + 0.08 * index / len(media_items))
             try:
-                clip_encoder.embed_project_scenes(project_id, media["id"])
+                clip_encoder.embed_project_scenes(project_id, media["id"],progress=lambda message,fraction:progress(message,.45+.08*(index+fraction)/len(media_items)))
             except (ImportError, ModuleNotFoundError) as exc:
                 logger.warning("CLIP unavailable (%s); using transcript matching", exc)
                 return
@@ -130,6 +131,13 @@ def generate_video(
             progress("Generando guion", 0.4)
             script = run_generate_script(project_id, model=model)
         draft = ScriptDraft.model_validate(script["payload"])
+        from ..core.jobs import remember_script
+        remember_script(script['id'])
+        video_mode=project.get('video_mode','narrated')
+        if script['payload'].get('meta',{}).get('video_mode','narrated')!=video_mode:
+            raise ValueError('El guion pertenece a otro objetivo. Genera o guarda un guion para el objetivo actual en Guion y voz.')
+        if video_mode=='curiosities':
+            validate_curiosity_narration(draft,project)
 
         if not all(draft.selections.get(str(segment.id)) for segment in draft.segments):
             _ensure_embeddings(project_id, progress)
@@ -138,6 +146,7 @@ def generate_video(
         matches = match_script(
             project_id,
             draft,
+            top_k=12,
             spoiler_cutoff=spoiler_cutoff if spoiler_cutoff is not None else 0.85,
         )
         match_by_segment = {match.segment_id: match for match in matches}
@@ -149,6 +158,14 @@ def generate_video(
         }
         updated_payload['match_details'] = match_metadata(matches)
         repo.update_script(script["id"], updated_payload)
+
+        if video_mode=='original':
+            if narration_path:raise ValueError('El montaje original no utiliza narración importada. Retírala o cambia el objetivo.')
+            from .original_audio_video import generate_original
+            progress('Montando escenas con su audio original, sin generar voz',.65)
+            result=generate_original(project_id,draft,matches,music,framing,progress,script_id=script['id'])
+            progress('Video terminado',1)
+            return {**result,'script_id':script['id']}
 
         progress("Generando narración", 0.65)
         clips: list[Clip] = []
@@ -178,6 +195,8 @@ def generate_video(
                 raise ValueError('No se pudo sincronizar suficientemente el audio con el guion. Revisa que el texto corresponda a la narración.')
             wavs.append(str(source))
 
+        scene_plans={};used_scenes=set()
+        from .clip_matching.scene_plan import plan_segment
         for segment_index, segment in enumerate(draft.segments):
             match = match_by_segment.get(segment.id)
             if match is None or not match.candidates:
@@ -197,44 +216,48 @@ def generate_video(
                 duration = float(tts["duration"])
                 wavs.append(str(tts["path"]))
 
-            start = float(scene["start_time"])
-            # Continue from the selected shot through subsequent cuts in the
-            # same source, so short shots do not turn into prolonged stills.
-            end = min(float(media["duration"] or scene["end_time"]), start + duration)
-            if end <= start:
-                raise RuntimeError(f"Invalid scene duration for segment {segment.id}")
-            clips.append(Clip(path=media["path"], start=start, end=end, duration=duration, mode=framing))
+            segment_clips,plan=plan_segment(project_id,segment.id,match.candidates,duration,framing,selected_id,used_scenes)
+            clips.extend(segment_clips);scene_plans[str(segment.id)]=plan
 
             if not continuous:
                 subtitle_lines.extend(narration_chunks(segment.narration, cursor, duration))
             cursor += duration
 
         render_dir = settings.path("projects", project_id, "render")
+        updated_payload['scene_plan']=scene_plans
+        for key,plan in scene_plans.items():updated_payload['match_details'][key]['plan']=plan
+        repo.update_script(script['id'],updated_payload)
         token = uuid.uuid4().hex[:8]
         narration_path = _concat_wavs(wavs, render_dir / f"narration_{token}.wav")
         write_srt(subtitle_lines, render_dir / f"subtitles_{token}.srt")
-        ass_path = write_ass(subtitle_lines, render_dir / f"subtitles_{token}.ass", title=project["work_title"])
+        from .output_format import dimensions
+        width,height=dimensions(project.get('output_format','vertical'))
+        ass_path = write_ass(subtitle_lines, render_dir / f"subtitles_{token}.ass", title=project["work_title"],width=width,height=height,font_size=round(72*height/1920),margin_v=round(300*height/1920))
 
-        progress("Exportando video vertical", 0.8)
+        progress(f"Exportando video {project.get('output_format','vertical')}", 0.8)
         output = settings.path("output") / f"{project_id}_{token}.mp4"
         result = render_vertical(
             clips,
             output,
             narration=str(narration_path),
             music=music,
-            subtitles=str(ass_path),
+            subtitles=str(ass_path),width=width,height=height,
         )
         render = repo.save_render(project_id, result["path"])
         repo.set_project_status(project_id, "rendered")
         # An editor failure must never hide a successfully exported video.
+        transfer_note='Video listo. Puedes llevar esta generación a Montaje para editar sus pistas.'
+        held=sum(p['held_seconds'] for rows in scene_plans.values() for p in rows)
+        if held:transfer_note+=f' Se prolongaron {held:.1f} s de últimos fotogramas para respetar los límites de las escenas; revisa esos planos en Montaje.'
         try:
-            from .timeline_service import seed_generated
-            seed_generated(project_id, clips, narration_path, subtitle_lines, music)
+            from .generation_montage import capture
+            capture(project_id,render['id'],clips,narration_path,subtitle_lines,music,script['id'],updated_payload,project.get('output_format','vertical'))
         except Exception:
             logger.exception('No se pudo preparar la línea de tiempo del video generado')
+            transfer_note='El video se exportó, pero no se pudo conservar su copia editable. Revisa los registros antes de generar de nuevo.'
         progress("Video terminado", 1.0)
         return {**result, "id": render["id"], "script_id": script["id"],
-                'voice': selected_voice, 'narration_imported': imported_narration, 'alignment': alignment_method}
+                'voice': selected_voice, 'narration_imported': imported_narration, 'alignment': alignment_method,'notes':transfer_note}
     except Exception:
         repo.set_project_status(project_id, "error")
         raise

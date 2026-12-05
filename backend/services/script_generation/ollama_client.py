@@ -50,6 +50,8 @@ def generate_json(
     }
     if system:
         payload["system"] = system
+    if model.lower().startswith('qwen3'):
+        payload['think']=False
 
     try:
         response = httpx.post(

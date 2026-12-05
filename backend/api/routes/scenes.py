@@ -6,10 +6,16 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel,Field
 
 from ...core import repo
 from ...core.config import settings
 from ...core.jobs import runner
+
+class DescriptionEdit(BaseModel):
+    description: str = Field(max_length=1000)
+    visual_query_en: str = Field(default='',max_length=160)
+    revision: int = Field(ge=0)
 from ...models.schemas import DetectScenesRequest, JobOut, SceneOut
 from ...services.scene_detection.detector import process_media_scenes
 
@@ -71,6 +77,47 @@ def get_job(job_id: str) -> dict:
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+@router.get('/jobs')
+def list_jobs(project_id: str | None=None):
+    if project_id and not repo.get_project(project_id):raise HTTPException(404,'Proyecto no disponible')
+    return runner.list_jobs(project_id)
+
+
+@router.get('/projects/{project_id}/scenes/{scene_id}/description')
+def description(project_id: str,scene_id: str):
+    from ...services.scene_description import read
+    try:return read(project_id,scene_id)
+    except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+
+
+@router.post('/projects/{project_id}/scenes/{scene_id}/description',status_code=202)
+def describe_scene(project_id: str,scene_id: str):
+    from ...services.scene_description import read,describe
+    try:read(project_id,scene_id)
+    except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+    return runner.get(runner.submit('scene_description',describe,project_id,scene_id,project_id=project_id))
+
+
+@router.put('/projects/{project_id}/scenes/{scene_id}/description')
+def edit_description(project_id: str,scene_id: str,payload: DescriptionEdit):
+    from ...services.scene_description import save
+    try:return save(project_id,scene_id,payload.description,payload.visual_query_en,payload.revision)
+    except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+    except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+
+@router.post('/jobs/{job_id}/cancel')
+def cancel_job(job_id: str):
+    try:return runner.cancel(job_id)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+
+@router.post('/jobs/{job_id}/retry',status_code=202)
+def retry_job(job_id: str):
+    try:return runner.get(runner.retry(job_id))
+    except ValueError as exc:raise HTTPException(409,str(exc)) from exc
 
 
 @router.get('/projects/{project_id}/scenes/{scene_id}/preview')

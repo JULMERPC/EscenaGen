@@ -22,6 +22,13 @@ class Clip:
     end: float
     mode: str = "cover"
     duration: float | None = None
+    scale: float = 1
+    position_x: float = 0
+    position_y: float = 0
+    crop_top: float = 0
+    crop_bottom: float = 0
+    crop_left: float = 0
+    crop_right: float = 0
 
 
 def _run(cmd: list[str], timeout: int = 900) -> None:
@@ -36,19 +43,15 @@ def _video_args(codec: str) -> list[str]:
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
 
 
-def _segment_filter(width: int, height: int, fps: int, mode: str) -> str:
-    if mode == "blur":
-        return (
-            f"split=2[bg][fg];"
-            f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},boxblur=24:2[blurred];"
-            f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[fit];"
-            f"[blurred][fit]overlay=(W-w)/2:(H-h)/2,fps={fps},setsar=1"
-        )
-    return (
-        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-        f"crop={width}:{height},fps={fps},setsar=1"
-    )
+def _segment_filter(width: int, height: int, fps: int, mode: str, scale=1, position_x=0, position_y=0) -> str:
+    background=f'boxblur={max(1,min(24,min(width,height)//8))}:2' if mode=='blur' else 'drawbox=color=black:t=fill'
+    fit='decrease' if mode=='blur' else 'increase'
+    return (f'split=2[bg][fg];[bg]scale={width}:{height}:force_original_aspect_ratio=increase,'
+            f'crop={width}:{height},{background}[canvas];'
+            f"[fg]scale={width}:{height}:force_original_aspect_ratio={fit},"
+            f"scale=w='max(2,trunc(iw*{scale}/2)*2)':h='max(2,trunc(ih*{scale}/2)*2)'[fit];"
+            f'[canvas][fit]overlay=x=(W-w)/2+W*{position_x}/200:y=(H-h)/2+H*{position_y}/200,'
+            f'fps={fps},setsar=1')
 
 
 def _render_segment(
@@ -61,8 +64,8 @@ def _render_segment(
 ) -> None:
     source_duration = max(0.1, clip.end - clip.start)
     duration = clip.duration or source_duration
-    from ..video_framing import content_rect, crop_filter
-    border_crop = crop_filter(content_rect(clip.path))
+    from ..video_framing import content_rect, crop_filter, manual_bounds
+    border_crop = crop_filter(manual_bounds(content_rect(clip.path),clip.crop_top,clip.crop_bottom,clip.crop_left,clip.crop_right))
     cmd = [
         settings.ffmpeg_bin,
         "-hide_banner",
@@ -77,7 +80,7 @@ def _render_segment(
         clip.path,
         "-an",
         "-vf",
-        border_crop + _segment_filter(width, height, fps, clip.mode)
+        border_crop + _segment_filter(width, height, fps, clip.mode,clip.scale,clip.position_x,clip.position_y)
         + f",tpad=stop_mode=clone:stop_duration={max(0, duration-source_duration):.6f}",
         "-t",
         f"{duration:.6f}",

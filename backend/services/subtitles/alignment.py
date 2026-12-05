@@ -61,4 +61,13 @@ def align_narration(segments, transcript: dict, duration: float):
     lengths = [b-a for a,b in zip(boundaries, boundaries[1:])]
     if any(length <= 0 for length in lengths):
         return align_narration(segments, {}, duration)
-    return lengths, group_words(words, max_chars=34), 'word_alignment'
+    captions=[];offset=0
+    for index,segment in enumerate(segments):
+        count=len(segment.narration.split())
+        chunks=group_words(words[offset:offset+count],max_chars=34)
+        if any(c['end']<=c['start'] for c in chunks):
+            # Whisper can report an instantaneous final word. Keep all text
+            # with estimated timing inside this measured segment instead.
+            chunks=narration_chunks(segment.narration,boundaries[index],lengths[index])
+        captions.extend(chunks);offset+=count
+    return lengths, captions, 'word_alignment'

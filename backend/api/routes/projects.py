@@ -1,9 +1,16 @@
 from fastapi import APIRouter, HTTPException
 
 from ...core import repo
-from ...models.schemas import ProjectCreate, ProjectOut
+from ...models.schemas import ProjectCreate, ProjectOut, ProjectObjective
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+
+@router.put('/{project_id}/objective',response_model=ProjectOut)
+def objective(project_id: str,payload: ProjectObjective):
+    if not repo.get_project(project_id):
+        raise HTTPException(404,'Project not found')
+    return repo.set_project_objective(project_id,payload.video_mode,payload.facts_and_sources,payload.output_format)
 
 
 @router.post("", response_model=ProjectOut, status_code=201)
