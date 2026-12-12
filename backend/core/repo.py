@@ -44,13 +44,14 @@ def create_project(data: dict[str, Any]) -> dict[str, Any]:
 
 def get_project(project_id: str) -> dict[str, Any] | None:
     with db() as conn:
-        row = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+        row = conn.execute("SELECT * FROM projects WHERE id=? AND video_mode IN ('narrated','original','curiosities')", (project_id,)).fetchone()
     return _row(row) if row else None
 
 
 def list_projects() -> list[dict[str, Any]]:
     with db() as conn:
-        rows = conn.execute("SELECT * FROM projects ORDER BY created_at DESC").fetchall()
+        # Retired workflows retain their saved records without entering this editor.
+        rows = conn.execute("SELECT * FROM projects WHERE video_mode IN ('narrated','original','curiosities') ORDER BY created_at DESC").fetchall()
     return [_row(r) for r in rows]
 
 

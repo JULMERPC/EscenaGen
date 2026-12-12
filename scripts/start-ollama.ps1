@@ -21,7 +21,7 @@ $deadline = (Get-Date).AddSeconds(60)
 while ((Get-Date) -lt $deadline) {
     try {
         $null = Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -TimeoutSec 2
-        Write-Host "Ollama ready on localhost:11434 (CPU)"
+        Write-Host "Ollama ready on localhost:11434 (automatic CPU/GPU selection; verify with ollama ps after loading a model)"
         return
     } catch { Start-Sleep -Milliseconds 500 }
     if ($proc.HasExited) { throw "Ollama exited. See logs/ollama.err.log" }
